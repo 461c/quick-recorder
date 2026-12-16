@@ -160,4 +160,7 @@
     <string name="bind_first">"Link a counter first"</string>
     <string name="note_limit">"Notes are limited to 20,000 characters"</string>
     <string name="id_conflict">"Conflicting entry ID. Import canceled."</string>
+    <string name="restore_summary">"Duplicate entries are skipped. Local names and notes are kept."</string>
+    <string name="week_title">"Last seven days"</string>
+    <string name="export_action">Export</string>
 </resources>

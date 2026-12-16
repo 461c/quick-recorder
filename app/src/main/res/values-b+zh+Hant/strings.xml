@@ -96,7 +96,7 @@
     <string name="tiles">"控制中心按鈕"</string>
     <string name="instructions">"使用說明"</string>
     <string name="tap_now">"點選即記，稍後補充"</string>
-    <string name="guide">"1. 為按鈕選擇記錄器。\n2. 在系統提示中允許新增。也可下拉控制中心，編輯圖塊並新增“瞬記 1 / 2 / 3”。\n3. 每點一次即儲存時間，無需開啟應用程式；鎖定螢幕時先解鎖。\n4. 在應用程式內查看記錄，補充備註或刪除誤觸。\n\n首頁可建立多個記錄器；系統提供 3 個可獨立綁定的快捷圖塊。部分廠商會顯示原始按鈕名稱，具體外觀由系統決定。"</string>
+    <string name="guide">"1. 為按鈕選擇記錄器。\n2. 在系統提示中允許新增。也可下拉控制中心，編輯圖塊並新增“瞬記 1、瞬記 2 或瞬記 3”。\n3. 每點一次即儲存時間，無需開啟應用程式；鎖定螢幕時先解鎖。\n4. 在應用程式內查看記錄，補充備註或刪除誤觸。\n\n首頁可建立多個記錄器；系統提供 3 個可獨立綁定的快捷圖塊。部分廠商會顯示原始按鈕名稱，具體外觀由系統決定。"</string>
     <string name="got_it">"知道了"</string>
     <string name="close">"關閉"</string>
     <string name="create_first">"請先新建一個記錄器，再綁定控制中心按鈕"</string>
@@ -160,4 +160,7 @@
     <string name="bind_first">"請先綁定記錄器"</string>
     <string name="note_limit">"備註最多 20000 字"</string>
     <string name="id_conflict">"記錄 ID 衝突，已取消整個匯入"</string>
+    <string name="restore_summary">"相同記錄不會重複匯入，原有的名稱與備註會保留。"</string>
+    <string name="week_title">"近七日概覽"</string>
+    <string name="export_action">匯出</string>
 </resources>

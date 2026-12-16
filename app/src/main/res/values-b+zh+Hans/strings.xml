@@ -96,7 +96,7 @@
     <string name="tiles">"控制中心按钮"</string>
     <string name="instructions">"使用说明"</string>
     <string name="tap_now">"点击即记，稍后补充"</string>
-    <string name="guide">"1. 为按钮选择记录器。\n2. 在系统提示中允许添加。也可下拉控制中心，编辑磁贴并添加“瞬记 1 / 2 / 3”。\n3. 每点一次即保存时间，无需打开应用；锁屏时先解锁。\n4. 在应用内查看记录，补充备注或删除误触。\n\n首页可创建多个记录器；系统提供 3 个可独立绑定的快捷磁贴。部分厂商会显示原始按钮名称，具体外观由系统决定。"</string>
+    <string name="guide">"1. 为按钮选择记录器。\n2. 在系统提示中允许添加。也可下拉控制中心，编辑磁贴并添加“瞬记 1、瞬记 2 或瞬记 3”。\n3. 每点一次即保存时间，无需打开应用；锁屏时先解锁。\n4. 在应用内查看记录，补充备注或删除误触。\n\n首页可创建多个记录器；系统提供 3 个可独立绑定的快捷磁贴。部分厂商会显示原始按钮名称，具体外观由系统决定。"</string>
     <string name="got_it">"知道了"</string>
     <string name="close">"关闭"</string>
     <string name="create_first">"请先新建一个记录器，再绑定控制中心按钮"</string>
@@ -160,4 +160,7 @@
     <string name="bind_first">"请先绑定记录器"</string>
     <string name="note_limit">"备注最多 20000 字"</string>
     <string name="id_conflict">"记录 ID 冲突，已取消整个导入"</string>
+    <string name="restore_summary">"相同记录不会重复导入，已有的名称和备注会保留。"</string>
+    <string name="week_title">"近七日概览"</string>
+    <string name="export_action">导出</string>
 </resources>

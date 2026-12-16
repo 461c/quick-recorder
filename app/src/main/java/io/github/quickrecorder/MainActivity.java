@@ -37,7 +37,6 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -46,7 +45,6 @@ import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
@@ -75,7 +73,16 @@ public final class MainActivity extends AppCompatActivity {
     private CoordinatorLayout root;
     private LinearLayout content;
     private ScrollView scroll;
-    private MaterialToolbar toolbar;
+    private android.widget.FrameLayout pages;
+    private final PageMotion pageMotion = new PageMotion();
+
+    private enum Panel {
+        NONE,
+        TILES,
+        BACKUP
+    }
+
+    private Panel panel = Panel.NONE;
     private LinearLayout navigation;
     private SharedPreferences appearance;
     private static final int[] THEMES = {
@@ -95,7 +102,7 @@ public final class MainActivity extends AppCompatActivity {
         AppCompatDelegate.MODE_NIGHT_NO,
         AppCompatDelegate.MODE_NIGHT_YES
     };
-    private ExtendedFloatingActionButton mainAction;
+
     private String selected;
     private int tab = R.id.nav_recorders, visible = 50;
     private boolean transferring;
@@ -128,6 +135,7 @@ public final class MainActivity extends AppCompatActivity {
         if (state != null) {
             lastRecordedId = state.getString("lastRecordedId");
             selected = state.getString("selected");
+            panel = Panel.valueOf(state.getString("panel", "NONE"));
             visible = state.getInt("visible", 50);
             tab = state.getInt("tab", R.id.nav_recorders);
             Bundle positions = state.getBundle("pagePositions"),
@@ -139,22 +147,15 @@ public final class MainActivity extends AppCompatActivity {
         }
         root = new CoordinatorLayout(this);
         root.setBackgroundColor(color(com.google.android.material.R.attr.colorSurface));
-        LinearLayout shell = column(this);
-        root.addView(shell, new CoordinatorLayout.LayoutParams(-1, -1));
-        toolbar = new MaterialToolbar(this);
-        toolbar.setBackgroundColor(color(com.google.android.material.R.attr.colorSurface));
-        toolbar.setTitleTextColor(color(com.google.android.material.R.attr.colorOnSurface));
-        toolbar.setTitleTextAppearance(
-                this, com.google.android.material.R.style.TextAppearance_Material3_HeadlineMedium);
-        toolbar.setContentInsetsRelative(dp(22), dp(16));
-        shell.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(76)));
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        content = column(this);
-        content.setPadding(dp(20), dp(8), dp(20), dp(112));
-        scroll.addView(content);
-        shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        pages = new android.widget.FrameLayout(this);
+        root.addView(pages, new CoordinatorLayout.LayoutParams(-1, -1));
+        int background = color(com.google.android.material.R.attr.colorSurface);
+        View topFade = new View(this);
+        topFade.setBackground(
+                new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[] {background, background & 0xffffff}));
+        root.addView(topFade, new CoordinatorLayout.LayoutParams(-1, dp(20)));
         // Fade scrolling content into the page below the floating destinations.
         int surface = color(com.google.android.material.R.attr.colorSurface);
         View fade = new View(this);
@@ -166,13 +167,6 @@ public final class MainActivity extends AppCompatActivity {
         bottom.gravity = Gravity.BOTTOM;
         root.addView(fade, bottom);
         installNavigation();
-        mainAction = new ExtendedFloatingActionButton(this);
-        mainAction.setId(R.id.main_action);
-        mainAction.setIconResource(R.drawable.ic_add);
-        CoordinatorLayout.LayoutParams fab = new CoordinatorLayout.LayoutParams(-2, -2);
-        fab.gravity = Gravity.BOTTOM | Gravity.END;
-        fab.setMargins(dp(20), dp(12), dp(20), dp(92));
-        root.addView(mainAction, fab);
         setContentView(root);
         ViewCompat.setOnApplyWindowInsetsListener(
                 root,
@@ -190,10 +184,8 @@ public final class MainActivity extends AppCompatActivity {
                         new OnBackPressedCallback(true) {
                             @Override
                             public void handleOnBackPressed() {
-                                if (selected != null) {
-                                    selected = null;
-                                    render();
-                                } else if (tab != R.id.nav_recorders) selectTab(R.id.nav_recorders);
+                                if (showingChildPage()) closeChild();
+                                else if (tab != R.id.nav_recorders) selectTab(R.id.nav_recorders);
                                 else {
                                     setEnabled(false);
                                     getOnBackPressedDispatcher().onBackPressed();
@@ -238,6 +230,7 @@ public final class MainActivity extends AppCompatActivity {
         out.putString("lastRecordedId", lastRecordedId);
         rememberPosition();
         out.putString("selected", selected);
+        out.putString("panel", panel.name());
         out.putInt("tab", tab);
         out.putInt("visible", visible);
         Bundle positions = new Bundle(), limits = new Bundle();
@@ -259,6 +252,7 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        pageMotion.finish();
         if (editor != null) editor.dismiss();
         super.onDestroy();
     }
@@ -326,6 +320,7 @@ public final class MainActivity extends AppCompatActivity {
     private LinearLayout card(int background) {
         MaterialCardView card = new MaterialCardView(this);
         card.setRadius(dp(28));
+        card.setClipToOutline(true);
         card.setCardElevation(0);
         card.setStrokeWidth(0);
         card.setCardBackgroundColor(background);
@@ -375,57 +370,99 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    private boolean showingChildPage() {
+        return selected != null || panel != Panel.NONE;
+    }
+
+    private void closeChild() {
+        panel = Panel.NONE;
+        selected = null;
+        render();
+    }
+
+    private void switchPage(String nextPage) {
+        if (nextPage.equals(renderedPage)) {
+            content.removeAllViews();
+            return;
+        }
+        boolean forward = ("tab:" + tab).equals(renderedPage) && showingChildPage();
+        boolean backward =
+                renderedPage != null
+                        && !showingChildPage()
+                        && ((renderedPage.startsWith("recorder:") && tab == R.id.nav_recorders)
+                                || (renderedPage.startsWith("settings:")
+                                        && tab == R.id.nav_settings));
+        ScrollView outgoing = scroll;
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(0, 0, 0, dp(86));
+        content = column(this);
+        content.setPadding(dp(22), dp(22), dp(22), dp(20));
+        scroll.addView(content);
+        pageMotion.replace(pages, outgoing, scroll, forward ? dp(32) : backward ? -dp(32) : 0);
+    }
+
+    private void pageTitle(String value) {
+        LinearLayout line = row();
+        line.setPadding(0, 0, 0, dp(9));
+        if (showingChildPage()) {
+            MaterialButton back =
+                    iconAction(
+                            R.drawable.ic_back, getString(R.string.back), false, this::closeChild);
+            back.setBackgroundTintList(ColorStateList.valueOf(0));
+            back.setIconTint(
+                    ColorStateList.valueOf(
+                            color(com.google.android.material.R.attr.colorOnSurface)));
+            line.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        }
+        TextView title = text(value, showingChildPage() ? 24 : 28, true);
+        title.setGravity(
+                showingChildPage() ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.CENTER);
+        title.setAccessibilityHeading(true);
+        title.setTypeface(Typeface.create(Typeface.DEFAULT, 600, false));
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setMinHeight(dp(36));
+        line.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        content.addView(line);
+    }
+
     private void render() {
         rememberPosition();
         if (selected != null && store.recorder(selected) == null) selected = null;
-        String nextPage = selected != null ? "recorder:" + selected : "tab:" + tab;
+        String nextPage =
+                selected != null
+                        ? "recorder:" + selected
+                        : panel != Panel.NONE ? "settings:" + panel : "tab:" + tab;
+        switchPage(nextPage);
         visible = pageLimits.getOrDefault(nextPage, 50);
         renderedPage = nextPage;
         int desiredY = pagePositions.getOrDefault(nextPage, 0), generation = ++renderGeneration;
         pendingPosition = true;
-        content.removeAllViews();
-        toolbar.getMenu().clear();
-        toolbar.setNavigationIcon(null);
         displayedRecorders = store.recorders();
-        boolean detail = selected != null;
         updateNavigation();
-        toolbar.setTitle(
-                detail
-                        ? store.recorder(selected).name()
-                        : tab == R.id.nav_timeline
-                                ? getString(R.string.timeline)
-                                : tab == R.id.nav_settings
-                                        ? getString(R.string.settings)
-                                        : getString(R.string.app_name));
-        if (detail) {
-            toolbar.setNavigationIcon(R.drawable.ic_back);
-            toolbar.setNavigationContentDescription(getString(R.string.back));
-            toolbar.setNavigationOnClickListener(
-                    v -> {
-                        selected = null;
-                        render();
-                    });
+        if (selected != null) {
+            RecorderStore.Recorder recorder = store.recorder(selected);
+            pageTitle(recorder.name());
+            detail(recorder);
+        } else if (panel == Panel.TILES) {
+            pageTitle(getString(R.string.quick_settings));
+            tilePage();
+        } else if (panel == Panel.BACKUP) {
+            pageTitle(getString(R.string.backup));
+            backupPage();
+        } else if (tab == R.id.nav_timeline) {
+            pageTitle(getString(R.string.timeline));
+            timeline();
+        } else if (tab == R.id.nav_settings) {
+            pageTitle(getString(R.string.settings));
+            settings();
+        } else {
+            pageTitle(getString(R.string.app_name));
+            home();
         }
-        boolean actionVisible = detail;
-        mainAction.setVisibility(actionVisible ? View.VISIBLE : View.GONE);
-        scroll.setPadding(0, 0, 0, dp(actionVisible ? 164 : 86));
-        content.setPadding(dp(22), 0, dp(22), dp(20));
-        mainAction.setText(detail ? getString(R.string.log_once) : getString(R.string.new_counter));
-        mainAction.setContentDescription(
-                detail
-                        ? getString(R.string.log_prefix) + store.recorder(selected).name()
-                        : getString(R.string.new_counter));
-        mainAction.setOnClickListener(
-                v -> {
-                    if (selected != null) {
-                        RecorderStore.Recorder recorder = store.recorder(selected);
-                        if (recorder != null) record(recorder);
-                    }
-                });
-        if (detail) detail(store.recorder(selected));
-        else if (tab == R.id.nav_timeline) timeline();
-        else if (tab == R.id.nav_settings) settings();
-        else home();
         scroll.post(
                 () -> {
                     if (generation == renderGeneration) {
@@ -436,9 +473,42 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void summary(RecorderStore.Stats stats) {
-        LinearLayout body = card(color(com.google.android.material.R.attr.colorPrimaryContainer));
+        LinearLayout body = card();
+        body.setPadding(0, 0, 0, dp(18));
+        LinearLayout header = row();
+        int ink = color(com.google.android.material.R.attr.colorOnPrimaryContainer);
+        int accent = color(androidx.appcompat.R.attr.colorPrimary);
+        int background = color(com.google.android.material.R.attr.colorPrimaryContainer);
+        boolean dark =
+                (getResources().getConfiguration().uiMode
+                                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                        == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        GradientDrawable band = new GradientDrawable();
+        float radius = dp(28);
+        band.setCornerRadii(new float[] {radius, radius, radius, radius, 0, 0, 0, 0});
+        band.setColor(
+                androidx.core.graphics.ColorUtils.blendARGB(background, accent, dark ? 0 : .08f));
+        header.setBackground(band);
+        header.setPadding(dp(20), dp(15), dp(20), dp(15));
+        android.widget.ImageView chartIcon = new android.widget.ImageView(this);
+        chartIcon.setImageResource(R.drawable.ic_chart);
+        chartIcon.setImageTintList(ColorStateList.valueOf(ink));
+        header.addView(chartIcon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView date =
+                text(
+                        LocalDate.now()
+                                .format(
+                                        DateTimeFormatter.ofPattern(
+                                                getString(R.string.home_date), appLocale())),
+                        16,
+                        true);
+        date.setTextColor(ink);
+        date.setPadding(dp(10), 0, 0, 0);
+        header.addView(date, new LinearLayout.LayoutParams(0, -2, 1));
+        body.addView(header);
         LinearLayout line = row();
         line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(12), dp(10), dp(12), 0);
         long[] values = {stats.today(), stats.week(), stats.total()};
         String[] labels = {
             getString(R.string.today), getString(R.string.week), getString(R.string.total)
@@ -446,17 +516,18 @@ public final class MainActivity extends AppCompatActivity {
         for (int i = 0; i < 3; i++) {
             LinearLayout cell = column(this);
             cell.setGravity(Gravity.CENTER);
-            TextView number = text("" + values[i], i == 0 ? 44 : 28, true);
+            TextView number = text("" + values[i], i == 0 ? 40 : 30, true);
             number.setGravity(Gravity.CENTER);
             number.setMaxLines(1);
-            number.setTextColor(color(com.google.android.material.R.attr.colorOnPrimaryContainer));
+            number.setTextColor(
+                    i == 0 ? accent : color(com.google.android.material.R.attr.colorOnSurface));
             number.setAutoSizeTextTypeUniformWithConfiguration(
-                    16, i == 0 ? 44 : 28, 1, TypedValue.COMPLEX_UNIT_SP);
+                    16, i == 0 ? 40 : 30, 1, TypedValue.COMPLEX_UNIT_SP);
             cell.addView(number, new LinearLayout.LayoutParams(-1, dp(56)));
-            TextView label = text(labels[i], 14, true);
+            TextView label = text(labels[i], 13, true);
             label.setGravity(Gravity.CENTER);
-            label.setTextColor(number.getCurrentTextColor());
-            label.setPadding(0, dp(4), 0, 0);
+            label.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+            label.setPadding(0, 0, 0, 0);
             cell.addView(label);
             if (i > 0) {
                 View divider = new View(this);
@@ -476,9 +547,10 @@ public final class MainActivity extends AppCompatActivity {
         long[] counts = store.dailyCounts(selected, today, zone);
         long peak = 1;
         for (long n : counts) peak = Math.max(peak, n);
-        int ink = color(com.google.android.material.R.attr.colorOnPrimaryContainer);
+        int ink = color(androidx.appcompat.R.attr.colorPrimary);
         LinearLayout chart = row();
-        chart.setPadding(0, dp(18), 0, 0);
+        chart.setPadding(dp(16), dp(20), dp(16), 0);
+        chart.setContentDescription(getString(R.string.week_title));
         DateTimeFormatter date =
                 DateTimeFormatter.ofPattern(getString(R.string.day_date), appLocale());
         for (int i = 0; i < 7; i++) {
@@ -486,19 +558,28 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout cell = column(this);
             cell.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             cell.setContentDescription(day.format(date) + " · " + counts[i]);
-            View bar = new View(this);
-            GradientDrawable shape = new GradientDrawable();
-            shape.setColor(ink);
-            shape.setCornerRadius(dp(12));
-            bar.setBackground(shape);
-            bar.setAlpha(counts[i] == 0 ? .14f : i == 6 ? 1f : .54f);
-            int height =
-                    counts[i] == 0
-                            ? dp(2)
-                            : Math.max(dp(5), Math.round(dp(40) * (float) counts[i] / peak));
-            cell.addView(bar, new LinearLayout.LayoutParams(dp(22), height));
+            android.widget.FrameLayout track = new android.widget.FrameLayout(this);
+            GradientDrawable rail = new GradientDrawable();
+            rail.setColor(ink);
+            rail.setAlpha(24);
+            rail.setCornerRadius(dp(14));
+            track.setBackground(rail);
+            if (counts[i] > 0) {
+                View bar = new View(this);
+                GradientDrawable fill = new GradientDrawable();
+                fill.setColor(ink);
+                fill.setCornerRadius(dp(14));
+                bar.setBackground(fill);
+                bar.setAlpha(i == 6 ? 1f : .62f);
+                int height = Math.max(dp(5), Math.round(dp(44) * (float) counts[i] / peak));
+                track.addView(
+                        bar,
+                        new android.widget.FrameLayout.LayoutParams(-1, height, Gravity.BOTTOM));
+            }
+            cell.addView(track, new LinearLayout.LayoutParams(dp(24), dp(44)));
             TextView label = text(Integer.toString(day.getDayOfMonth()), 12, i == 6);
-            label.setTextColor(ink);
+            label.setTextColor(
+                    i == 6 ? ink : color(com.google.android.material.R.attr.colorOnSurfaceVariant));
             label.setGravity(Gravity.CENTER);
             label.setPadding(0, dp(6), 0, 0);
             cell.addView(label);
@@ -508,60 +589,67 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(chart);
     }
 
+    private LinearLayout emptyState(int icon, int title, int hint) {
+        LinearLayout body = card();
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+        body.setPadding(dp(24), dp(36), dp(24), dp(36));
+        View mark = badge(icon);
+        body.addView(mark, new LinearLayout.LayoutParams(dp(54), dp(54)));
+        TextView label = text(getString(title), 20, true);
+        label.setPadding(0, dp(16), 0, dp(8));
+        label.setGravity(Gravity.CENTER);
+        body.addView(label);
+        TextView description = text(getString(hint), 14, false);
+        description.setGravity(Gravity.CENTER);
+        description.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+        body.addView(description);
+        return body;
+    }
+
     private void home() {
-        muted(
-                content,
-                LocalDate.now()
-                        .format(
-                                DateTimeFormatter.ofPattern(
-                                        getString(R.string.home_date), appLocale())));
-        summary(store.stats(null));
         List<RecorderStore.Recorder> rs = displayedRecorders;
+        if (rs.isEmpty()) {
+            LinearLayout first =
+                    emptyState(R.drawable.ic_chart, R.string.empty_title, R.string.empty_body);
+            MaterialButton create =
+                    tonalButton(R.drawable.ic_add, R.string.add_counter, () -> editRecorder(null));
+            create.setId(R.id.create_recorder);
+            create.setContentDescription(getString(R.string.add_counter));
+            tintAction(create, true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.topMargin = dp(20);
+            first.addView(create, lp);
+            return;
+        }
+        summary(store.stats(null));
         Map<String, RecorderStore.Stats> counts = store.statsByRecorder();
         LinearLayout header = row();
-        header.setPadding(0, dp(10), 0, dp(4));
+        header.setPadding(dp(4), dp(6), dp(4), dp(4));
         header.addView(
-                text(getString(R.string.counters), 21, true),
+                text(getString(R.string.counters), 20, true),
                 new LinearLayout.LayoutParams(0, -2, 1));
         MaterialButton add =
-                button(this, getString(R.string.add_counter), true, () -> editRecorder(null));
-        add.setIconResource(R.drawable.ic_add);
-        add.setIconPadding(dp(6));
-        add.setContentDescription(getString(R.string.add_counter));
-        if (getResources().getConfiguration().screenWidthDp < 360
-                || getResources().getConfiguration().fontScale > 1.15f) {
-            add.setText("");
-            add.setIconPadding(0);
-            add.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-        }
-        header.addView(add);
+                iconAction(
+                        R.drawable.ic_new_counter,
+                        getString(R.string.add_counter),
+                        false,
+                        () -> editRecorder(null));
+        add.setId(R.id.create_recorder);
+        header.addView(add, new LinearLayout.LayoutParams(dp(48), dp(48)));
         content.addView(header);
-        if (rs.isEmpty()) {
-            LinearLayout empty = card();
-            empty.addView(badge(R.drawable.ic_record));
-            TextView title = text(getString(R.string.empty_title), 22, true);
-            title.setPadding(0, dp(16), 0, 0);
-            empty.addView(title);
-            muted(empty, getString(R.string.empty_body));
-        }
         RecorderStore.Entry last = lastRecordedId == null ? null : store.entry(lastRecordedId);
         for (RecorderStore.Recorder r : rs) {
             RecorderStore.Stats s = counts.get(r.id());
             LinearLayout body = card();
-            body.setPadding(dp(20), dp(12), dp(20), dp(12));
+            body.setPadding(dp(18), dp(18), dp(16), dp(18));
+            MaterialCardView surface = (MaterialCardView) body.getParent();
+            surface.setRadius(dp(22));
+            LinearLayout.LayoutParams cardParams =
+                    (LinearLayout.LayoutParams) surface.getLayoutParams();
+            cardParams.topMargin = cardParams.bottomMargin = dp(7);
             LinearLayout line = row();
-            TextView avatar =
-                    text(r.name().substring(0, r.name().offsetByCodePoints(0, 1)), 20, true);
-            avatar.setGravity(Gravity.CENTER);
-            GradientDrawable circle = new GradientDrawable();
-            circle.setShape(GradientDrawable.OVAL);
-            circle.setColor(color(com.google.android.material.R.attr.colorSecondaryContainer));
-            avatar.setBackground(circle);
-            avatar.setTextColor(
-                    color(com.google.android.material.R.attr.colorOnSecondaryContainer));
-            line.addView(avatar, new LinearLayout.LayoutParams(dp(48), dp(48)));
             LinearLayout words = column(this);
-            words.setPadding(dp(14), 0, dp(8), 0);
+            words.setPadding(0, 0, dp(12), 0);
             TextView name = text(r.name(), 18, true);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
@@ -575,35 +663,30 @@ public final class MainActivity extends AppCompatActivity {
                 caption.setPadding(0, dp(5), 0, 0);
                 words.addView(caption);
             }
+            TextView count = text(getString(R.string.stats, s.today(), s.total()), 13, true);
+            count.setTextColor(color(androidx.appcompat.R.attr.colorPrimary));
+            count.setPadding(0, dp(7), 0, 0);
+            words.addView(count);
             line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-            MaterialButton plus = button(this, "", true, () -> record(r));
-            plus.setIconResource(R.drawable.ic_add);
-            plus.setIconPadding(0);
-            plus.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-            plus.setContentDescription(getString(R.string.log_prefix) + r.name());
-            plus.setCornerRadius(dp(28));
-            plus.setInsetTop(0);
-            plus.setInsetBottom(0);
-            plus.setPadding(dp(16), 0, dp(16), 0);
+            MaterialButton plus =
+                    iconAction(
+                            R.drawable.ic_add,
+                            getString(R.string.log_prefix) + r.name(),
+                            true,
+                            () -> record(r));
             line.addView(plus, new LinearLayout.LayoutParams(dp(56), dp(56)));
             body.addView(line);
             LinearLayout footer = row();
-            footer.setMinimumHeight(dp(48));
-            TextView count = text(getString(R.string.stats, s.today(), s.total()), 12, false);
-            count.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
-            count.setMaxLines(2);
-            count.setEllipsize(TextUtils.TruncateAt.END);
-            footer.addView(count, new LinearLayout.LayoutParams(0, -2, 1));
+            footer.setGravity(Gravity.END);
             if (last != null && last.recorderId().equals(r.id())) {
                 String label =
                         last.note().isEmpty()
                                 ? getString(R.string.add_note)
                                 : getString(R.string.edit_note);
-                boolean compactNote = getResources().getConfiguration().fontScale > 1.3f;
                 MaterialButton note =
                         button(
                                 this,
-                                compactNote ? "" : label,
+                                label,
                                 false,
                                 () -> {
                                     RecorderStore.Entry current = store.entry(last.id());
@@ -612,14 +695,15 @@ public final class MainActivity extends AppCompatActivity {
                 note.setContentDescription(label);
                 note.setMinWidth(0);
                 note.setMinimumWidth(0);
-                if (compactNote) {
-                    note.setIconResource(R.drawable.ic_edit);
-                    note.setIconPadding(0);
-                    note.setPadding(dp(12), 0, dp(12), 0);
-                }
-                footer.addView(note, new LinearLayout.LayoutParams(-2, dp(48)));
+                note.setIconResource(R.drawable.ic_edit);
+                note.setIconSize(dp(18));
+                note.setIconPadding(dp(6));
+                note.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+                tintAction(note, false);
+                footer.setPadding(0, dp(10), 0, 0);
+                footer.addView(note, new LinearLayout.LayoutParams(-1, -2));
+                body.addView(footer, new LinearLayout.LayoutParams(-1, -2));
             }
-            body.addView(footer, new LinearLayout.LayoutParams(-1, -2));
             plus.setStateDescription(getString(R.string.today_count, s.today()));
             MaterialCardView card = (MaterialCardView) body.getParent();
             card.setContentDescription(getString(R.string.view_prefix) + r.name());
@@ -638,42 +722,47 @@ public final class MainActivity extends AppCompatActivity {
         if (!r.purpose().isEmpty()) muted(content, r.purpose());
         summary(store.stats(r.id()));
         LinearLayout actions = row();
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.setPadding(0, dp(8), 0, dp(4));
-        MaterialButton edit = button(this, getString(R.string.edit), true, () -> editRecorder(r));
-        MaterialButton delete =
-                button(
-                        this,
-                        getString(R.string.delete_counter),
-                        false,
-                        () -> confirmDeleteRecorder(r));
-        edit.setContentDescription(getString(R.string.edit));
-        delete.setContentDescription(getString(R.string.delete_counter));
-        int error = color(androidx.appcompat.R.attr.colorError);
-        delete.setTextColor(error);
-        delete.setIconResource(R.drawable.ic_delete);
-        delete.setIconTint(ColorStateList.valueOf(error));
-        delete.setStrokeColor(ColorStateList.valueOf(error));
-        delete.setStrokeWidth(dp(1));
-        delete.setIconPadding(dp(6));
-        edit.setMinHeight(dp(56));
-        delete.setMinHeight(dp(56));
-        actions.addView(edit, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams deleteLp = new LinearLayout.LayoutParams(0, -2, 1);
-        deleteLp.setMargins(dp(8), 0, 0, 0);
-        actions.addView(delete, deleteLp);
+        actions.setGravity(Gravity.TOP);
+        actions.setPadding(0, dp(12), 0, dp(2));
+        roundAction(actions, R.drawable.ic_edit, R.string.edit, false, () -> editRecorder(r));
+        roundAction(actions, R.drawable.ic_add, R.string.log_once, true, () -> record(r));
+        roundAction(
+                actions,
+                R.drawable.ic_delete,
+                R.string.delete_counter,
+                false,
+                () -> confirmDeleteRecorder(r));
         content.addView(actions);
         heading(getString(R.string.entries), getString(R.string.note_hint));
         entries(store.entries(r.id(), visible + 1, 0), false);
     }
 
     private void timeline() {
-        heading(
-                getString(R.string.recent),
-                getString(
-                        R.string.timeline_meta,
-                        store.stats(null).total(),
-                        ZoneId.systemDefault().getId()));
+        LinearLayout body = card(color(com.google.android.material.R.attr.colorPrimaryContainer));
+        LinearLayout line = row();
+        int ink = color(com.google.android.material.R.attr.colorOnPrimaryContainer);
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        icon.setImageResource(R.drawable.ic_timeline);
+        icon.setImageTintList(ColorStateList.valueOf(ink));
+        line.addView(icon, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        LinearLayout words = column(this);
+        words.setPadding(dp(16), 0, 0, 0);
+        TextView heading = text(getString(R.string.recent), 16, true);
+        heading.setTextColor(ink);
+        words.addView(heading);
+        TextView meta =
+                text(
+                        getString(
+                                R.string.timeline_meta,
+                                store.stats(null).total(),
+                                ZoneId.systemDefault().getId()),
+                        13,
+                        false);
+        meta.setTextColor(ink);
+        meta.setPadding(0, dp(5), 0, 0);
+        words.addView(meta);
+        line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        body.addView(line);
         entries(store.timeline(visible + 1), true);
     }
 
@@ -691,9 +780,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void entries(List<RecorderStore.Entry> es, boolean showName) {
         if (es.isEmpty()) {
-            LinearLayout body = card();
-            body.addView(text(getString(R.string.no_entries), 20, true));
-            muted(body, getString(R.string.no_entries_hint));
+            emptyState(R.drawable.ic_timeline, R.string.no_entries, R.string.no_entries_hint);
             return;
         }
         Map<String, String> names = new HashMap<>();
@@ -711,12 +798,12 @@ public final class MainActivity extends AppCompatActivity {
                 previous = day;
             }
             LinearLayout body = card();
-            body.setPadding(dp(16), dp(8), dp(12), dp(12));
+            body.setPadding(dp(18), dp(16), dp(10), dp(16));
             MaterialCardView container = (MaterialCardView) body.getParent();
-            container.setRadius(dp(24));
+            container.setRadius(dp(22));
             LinearLayout.LayoutParams spacing =
                     (LinearLayout.LayoutParams) container.getLayoutParams();
-            spacing.topMargin = spacing.bottomMargin = dp(4);
+            spacing.topMargin = spacing.bottomMargin = dp(7);
             LinearLayout line = row();
             line.addView(
                     badge(e.source().equals("tile") ? R.drawable.ic_grid : R.drawable.ic_timeline));
@@ -741,7 +828,7 @@ public final class MainActivity extends AppCompatActivity {
                                             : getString(R.string.app_source)),
                             12,
                             false);
-            metadata.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+            metadata.setTextColor(color(androidx.appcompat.R.attr.colorPrimary));
             metadata.setPadding(0, showName ? dp(4) : 0, 0, 0);
             title.addView(metadata);
             line.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
@@ -786,8 +873,9 @@ public final class MainActivity extends AppCompatActivity {
                             : color(com.google.android.material.R.attr.colorOnSurface));
             note.setMaxLines(4);
             note.setEllipsize(TextUtils.TruncateAt.END);
-            note.setPadding(dp(4), dp(10), dp(4), dp(6));
-            body.addView(note);
+            note.setPadding(0, dp(6), 0, 0);
+            title.addView(note);
+            line.setGravity(Gravity.TOP);
             container.setTag("entry:" + e.id());
             container.setContentDescription(
                     getString(R.string.edit_note_prefix)
@@ -816,6 +904,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void selectTab(int id) {
         if (feedback != null) feedback.dismiss();
+        panel = Panel.NONE;
         tab = id;
         selected = null;
         render();
@@ -887,10 +976,10 @@ public final class MainActivity extends AppCompatActivity {
                         color(com.google.android.material.R.attr.colorOnPrimaryContainer)));
         image.setPadding(dp(9), dp(9), dp(9), dp(9));
         GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
+        circle.setCornerRadius(dp(14));
         circle.setColor(color(com.google.android.material.R.attr.colorPrimaryContainer));
         image.setBackground(circle);
-        image.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(42)));
+        image.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
         return image;
     }
 
@@ -898,7 +987,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout body = card(), header = row(), labels = column(this);
         header.addView(badge(icon));
         labels.setPadding(dp(14), 0, 0, 0);
-        labels.addView(text(title, 20, true));
+        labels.addView(text(title, 16, true));
         muted(labels, subtitle);
         header.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         header.setPadding(0, 0, 0, dp(12));
@@ -1037,11 +1126,40 @@ public final class MainActivity extends AppCompatActivity {
 
     private void settings() {
         appearanceCard();
+        panelLink(Panel.TILES, R.drawable.ic_grid, R.string.quick_settings, R.string.tiles_hint);
+        panelLink(Panel.BACKUP, R.drawable.ic_backup, R.string.backup, R.string.backup_hint);
+        TextView footer = text(getString(R.string.privacy), 13, false);
+        footer.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+        footer.setGravity(Gravity.CENTER);
+        footer.setPadding(0, dp(18), 0, dp(12));
+        content.addView(footer);
+    }
 
+    private void panelLink(Panel target, int icon, int label, int hint) {
+        LinearLayout body = section(icon, getString(label), getString(hint));
+        LinearLayout header = (LinearLayout) body.getChildAt(0);
+        header.setPadding(0, 0, 0, 0);
+        android.widget.ImageView arrow = new android.widget.ImageView(this);
+        arrow.setImageResource(R.drawable.ic_chevron);
+        arrow.setImageTintList(
+                ColorStateList.valueOf(
+                        color(com.google.android.material.R.attr.colorOnSurfaceVariant)));
+        header.addView(arrow, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        MaterialCardView link = (MaterialCardView) body.getParent();
+        link.setFocusable(true);
+        link.setContentDescription(getString(label) + getString(R.string.comma) + getString(hint));
+        link.setOnClickListener(
+                v -> {
+                    panel = target;
+                    render();
+                });
+    }
+
+    private void tilePage() {
         LinearLayout shortcuts =
                 section(
                         R.drawable.ic_grid,
-                        getString(R.string.quick_settings),
+                        getString(R.string.tiles),
                         getString(R.string.tiles_hint));
         for (int i = 1; i <= 3; i++) {
             final int slot = i;
@@ -1053,30 +1171,96 @@ public final class MainActivity extends AppCompatActivity {
                     () -> chooseTile(slot),
                     i < 3);
         }
-        shortcuts.addView(button(this, getString(R.string.tile_help), false, this::tiles));
+        shortcuts.addView(tonalButton(R.drawable.ic_help, R.string.tile_help, this::tiles));
+    }
 
-        LinearLayout data =
+    private void backupPage() {
+        LinearLayout export =
                 section(
-                        R.drawable.ic_backup,
-                        getString(R.string.backup),
-                        getString(R.string.backup_hint));
-        settingRow(
-                data,
-                getString(R.string.export_data),
-                getString(R.string.export_formats),
-                this::pickExport,
-                true);
-        settingRow(
-                data,
-                getString(R.string.import_backup),
-                getString(R.string.import_hint),
-                this::pickImport,
-                false);
-        TextView footer = text(getString(R.string.privacy), 13, false);
-        footer.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
-        footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, dp(18), 0, dp(12));
-        content.addView(footer);
+                        R.drawable.ic_upload,
+                        getString(R.string.export_data),
+                        getString(R.string.export_formats));
+        muted(export, getString(R.string.backup_hint));
+        export.addView(tonalButton(R.drawable.ic_upload, R.string.export_action, this::pickExport));
+        LinearLayout restore =
+                section(
+                        R.drawable.ic_download,
+                        getString(R.string.import_backup),
+                        getString(R.string.import_hint));
+        muted(restore, getString(R.string.restore_summary));
+        restore.addView(
+                tonalButton(R.drawable.ic_download, R.string.import_action, this::pickImport));
+    }
+
+    private MaterialButton tonalButton(int icon, int label, Runnable action) {
+        MaterialButton b = button(this, getString(label), true, action);
+        b.setIconResource(icon);
+        b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        b.setIconPadding(dp(8));
+        b.setMinHeight(dp(56));
+        tintAction(b, false);
+        return b;
+    }
+
+    private void tintAction(MaterialButton b, boolean primary) {
+        int ink =
+                color(
+                        primary
+                                ? com.google.android.material.R.attr.colorOnPrimary
+                                : com.google.android.material.R.attr.colorOnSecondaryContainer);
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setBackgroundTintList(
+                ColorStateList.valueOf(
+                        color(
+                                primary
+                                        ? androidx.appcompat.R.attr.colorPrimary
+                                        : com.google.android.material.R.attr
+                                                .colorSecondaryContainer)));
+        b.setIconTint(ColorStateList.valueOf(ink));
+        b.setTextColor(ink);
+    }
+
+    private MaterialButton iconAction(int icon, String label, boolean primary, Runnable action) {
+        MaterialButton b = button(this, "", true, action);
+        b.setContentDescription(label);
+        b.setIconResource(icon);
+        b.setIconSize(dp(primary ? 28 : 24));
+        b.setPadding(0, 0, 0, 0);
+        b.setInsetTop(0);
+        b.setInsetBottom(0);
+        b.setIconPadding(0);
+        b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        tintAction(b, primary);
+        return b;
+    }
+
+    private void roundAction(
+            LinearLayout actions, int icon, int label, boolean primary, Runnable action) {
+        LinearLayout group = column(this);
+        group.setGravity(Gravity.CENTER_HORIZONTAL);
+        String description = getString(label);
+        MaterialButton b = iconAction(icon, description, primary, action);
+        if (label == R.string.delete_counter) {
+            b.setBackgroundTintList(
+                    ColorStateList.valueOf(
+                            color(com.google.android.material.R.attr.colorErrorContainer)));
+            b.setIconTint(
+                    ColorStateList.valueOf(
+                            color(com.google.android.material.R.attr.colorOnErrorContainer)));
+        }
+        if (label == R.string.log_once) b.setId(R.id.main_action);
+        group.addView(b, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        TextView caption =
+                text(
+                        label == R.string.delete_counter ? getString(R.string.delete) : description,
+                        12,
+                        true);
+        caption.setPadding(dp(2), dp(6), dp(2), 0);
+        caption.setGravity(Gravity.CENTER);
+        caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        group.addView(caption);
+        actions.addView(group, new LinearLayout.LayoutParams(0, -2, 1));
     }
 
     private void settingRow(
@@ -1170,10 +1354,12 @@ public final class MainActivity extends AppCompatActivity {
         handleParams.bottomMargin = dp(12);
         form.addView(handle, handleParams);
         TextView heading = text(editor.getContext(), title, 24, true);
+        heading.setGravity(Gravity.CENTER);
         heading.setPadding(0, dp(12), 0, dp(8));
         form.addView(heading);
         TextView caption = text(editor.getContext(), subtitle, 13, false);
         caption.setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant));
+        caption.setGravity(Gravity.CENTER);
         caption.setPadding(0, 0, 0, dp(16));
         form.addView(caption);
         sheetForm = form;
@@ -1257,6 +1443,24 @@ public final class MainActivity extends AppCompatActivity {
         dialog.show();
     }
 
+    private void styleEditorActions(LinearLayout actions) {
+        MaterialButton confirm = (MaterialButton) actions.getChildAt(1);
+        confirm.setIconResource(R.drawable.ic_check);
+        confirm.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        confirm.setMinHeight(dp(56));
+        tintAction(confirm, true);
+        MaterialButton dismiss = (MaterialButton) actions.getChildAt(0);
+        tintAction(dismiss, false);
+        dismiss.setMinHeight(dp(56));
+        for (int i = 0; i < 2; i++) {
+            MaterialButton b = (MaterialButton) actions.getChildAt(i);
+            b.setPaddingRelative(dp(10), dp(6), dp(10), dp(6));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i == 1) lp.setMarginStart(dp(10));
+            b.setLayoutParams(lp);
+        }
+    }
+
     private void editRecorder(RecorderStore.Recorder r) {
         editRecorder(r, r == null ? "" : r.name(), r == null ? "" : r.purpose());
     }
@@ -1283,7 +1487,9 @@ public final class MainActivity extends AppCompatActivity {
         activeName = name;
         activePurpose = purpose;
         activeRecorderId = r == null ? null : r.id();
-        LinearLayout actions = column(dialog.getContext());
+        LinearLayout actions = row();
+        actions.setGravity(Gravity.CENTER);
+        actions.setPadding(0, dp(10), 0, dp(4));
         actions.addView(
                 button(dialog.getContext(), getString(R.string.cancel), false, dialog::dismiss));
         actions.addView(
@@ -1305,6 +1511,7 @@ public final class MainActivity extends AppCompatActivity {
                                 name.setError(getString(R.string.save_failed));
                             }
                         }));
+        styleEditorActions(actions);
         form.addView(actions);
         if (r != null)
             form.addView(
@@ -1359,7 +1566,9 @@ public final class MainActivity extends AppCompatActivity {
                         true,
                         R.id.entry_note);
         TextInputEditText note = activeNote;
-        LinearLayout actions = column(dialog.getContext());
+        LinearLayout actions = row();
+        actions.setGravity(Gravity.CENTER);
+        actions.setPadding(0, dp(10), 0, dp(4));
         actions.addView(
                 button(dialog.getContext(), getString(R.string.later), false, dialog::dismiss));
         actions.addView(
@@ -1377,6 +1586,7 @@ public final class MainActivity extends AppCompatActivity {
                                 note.setError(getString(R.string.save_failed));
                             }
                         }));
+        styleEditorActions(actions);
         form.addView(actions);
         showSheet(dialog);
     }
